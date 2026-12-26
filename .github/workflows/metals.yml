@@ -34,6 +34,7 @@ jobs:
           TELEGRAM_MESSAGE_ID: ${{ vars.TELEGRAM_MESSAGE_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TALASANJ_KEY: ${{ secrets.TALASANJ_KEY }}
+          METAL_SENTINEL_KEY: ${{ secrets.METAL_SENTINEL_KEY }}
           GOLDPRICE_API_KEY: ${{ secrets.GOLDPRICE_API_KEY }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
           COINGECKO_APPROVED: ${{ vars.COINGECKO_APPROVED }}
