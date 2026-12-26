@@ -1,0 +1,41 @@
+name: Metals prices
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview only (safe) or send/edit after channel owner approval
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - send
+          - edit
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: econohorizon-metals
+  cancel-in-progress: false
+jobs:
+  prices:
+    if: github.event_name == 'workflow_dispatch' || (vars.PUBLISH_ENABLED == 'true' && vars.TELEGRAM_MESSAGE_ID != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Python syntax
+        run: python3 -m py_compile bot.py
+      - name: Collect and display or publish prices
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'edit' || inputs.mode }}
+          PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED }}
+          TELEGRAM_MESSAGE_ID: ${{ vars.TELEGRAM_MESSAGE_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TALASANJ_KEY: ${{ secrets.TALASANJ_KEY }}
+          GOLDPRICE_API_KEY: ${{ secrets.GOLDPRICE_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_APPROVED: ${{ vars.COINGECKO_APPROVED }}
+          NOBITEX_APPROVED: ${{ vars.NOBITEX_APPROVED }}
+        run: python3 bot.py
