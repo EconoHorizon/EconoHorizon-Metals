@@ -1,5 +1,7 @@
 """EconoHorizon Metals — preview by default; no secrets in output."""
 import os, json, math, sys
+from html import escape, unescape
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
@@ -87,20 +89,38 @@ def collect():
     return local, global_, nb, cg, al
 
 def build(local, global_, nb, cg, al=None):
-    now=datetime.now(TEHRAN).strftime("%Y-%m-%d | %H:%M")
-    lines=["📊 EconoHorizon Metals",f"🕒 زمان بررسی (ایران): {now}","", "🇮🇷 بازار ایران | تومان"]
+    now=datetime.now(TEHRAN).strftime("%Y/%m/%d  |  %H:%M")
+    LRI, PDI = "\u2066", "\u2069"
+    def ltr(value):
+        return LRI + escape(str(value)) + PDI
+    def bold(value):
+        return "<b>"+escape(str(value))+"</b>"
+    lines=["📊 <b>EconoHorizon Metals</b>",f"🕒 ایران: {ltr(now)}"]
+    missing=[]
+    details={}
+    def section(title, note=""):
+        if missing:
+            lines.append("▫️ ناموجود: "+escape("، ".join(missing)))
+            missing.clear()
+        lines.extend(["",bold(title)])
+        if note: lines.append(escape(note))
     def fmt(x, decimals):
         return f"{x:,.{decimals}f}"
-    def line(label, q, decimals=0):
+    def line(label, q, decimals=0, derived=False):
         p=q.get("price")
         if p is None:
-            lines.append(f"▫️ {label}: در دسترس نیست")
+            missing.append(label)
             return
         c=q.get("pct")
         if c is not None: c=round(c,2); c=0.0 if c==0 else c
-        arrow="⚪ تغییر نامشخص" if c is None else ("🟢" if c>0 else "🔴" if c<0 else "⚪")+ (f" {c:+.2f}%" if c else " 0.00%")
-        lines.append(f"{label}: {fmt(p,decimals)} | {arrow}")
-        lines.append(f"   {q['status']} • {timestamp(q.get('time'))}")
+        arrow="—" if c is None else ("🟢" if c>0 else "🔴" if c<0 else "⚪")+ (f" {c:+.2f}%" if c else " 0.00%")
+        warning=" ⚠️" if q.get("status")=="قدیمی/مشکوک" else ""
+        lines.append(escape(label)+warning)
+        lines.append(f"{LRI}<b>{fmt(p,decimals)}</b>  |  {escape(arrow)}{PDI}" if not derived else f"{LRI}<b>{fmt(p,decimals)}</b>{PDI}")
+        if not derived:
+            k=(q.get("source",""),q.get("status","نامشخص"),timestamp(q.get("time")))
+            details.setdefault(k,[]).append(label.split(" / ")[0])
+    section("🇮🇷 بازار ایران", "قیمت‌ها به تومان")
     def localq(sym):
         row=local.get("prices",{}).get(sym,{})
         p=positive(row.get("price"))
@@ -116,7 +136,7 @@ def build(local, global_, nb, cg, al=None):
     rls=positive(t.get("latest"))
     usdt=quote(rls/10 if rls else None,t.get("dayChange"),None,market(not t["isClosed"]) if isinstance(t.get("isClosed"),bool) else "نامشخص","Nobitex")
     line("تتر / تومان",usdt)
-    lines.extend(["","🌐 بازار جهانی | دلار (قیمت نقدی؛ با تأخیر منبع)"])
+    section("🌐 بازار جهانی", "قیمت‌ها به دلار • نرخ نقدی با تأخیر")
     quotes={}
     for sym, label, unit, factor, digits in [("XAU","اونس طلا","troy_ounce",1,2),("XAG","اونس نقره","troy_ounce",1,4),("HG","مس / تن متریک","pound",LB_PER_TON,2)]:
         row=next((x for x in global_.get("symbols",[]) if x.get("symbol")==sym and x.get("quote_currency")=="USD" and x.get("contract_type")=="spot" and x.get("unit")==unit),{})
@@ -141,7 +161,7 @@ def build(local, global_, nb, cg, al=None):
     dollar=quote(cr.get("usd"),cr.get("usd_24h_change"),dt,"بازار ۲۴ ساعته","CoinGecko")
     line("تتر / دلار",dollar,4)
     # Explicitly derived values, never passed off as Iranian physical-market quotes.
-    lines.extend(["","🧮 معادل تومانی جهانی (برآورد خام؛ بدون مالیات، اجرت و حباب)"])
+    section("🧮 معادل تومانی جهانی", "برآورد خام؛ نه قیمت بازار ایران")
     rate=usdt["price"]
     usd=dollar["price"]
     rate_label="نرخ تتر/دلار"
@@ -151,19 +171,32 @@ def build(local, global_, nb, cg, al=None):
         rate=localq("usd")["price"]
         rate_label="نرخ دلار تهران از طلاسنج"
     if rate:
+        lines.append("مبنای تبدیل: "+escape(rate_label))
         for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000),("AL","آلومینیوم / کیلو",1/1000)]:
             if sym=="AL" and not os.getenv("METAL_SENTINEL_KEY"): continue
             q=quotes[sym]
             # Do not publish a derived number from an explicitly stale source.
             value=q["price"]*rate*factor if q["price"] and q["status"]!="قدیمی/مشکوک" and q["time"] else None
-            line(label,quote(value,None,q["time"],"برآورد با "+rate_label+"؛ نه نرخ بازار ایران"))
+            line(label,quote(value,None,q["time"],"برآورد"),derived=True)
     else:
         lines.append("▫️ تبدیل قیمت: نرخ معتبر ارز در دسترس نیست")
-    lines.extend(["","درصد فلزات: نسبت به بسته‌شدن قبلی (آلومینیوم: تغییر اعلامی منبع)؛ تتر: تغییر روزانه/۲۴ساعته منبع.",
-        "قیمت ناموجود یا درصد نامشخص به‌جای عدد تخمینی نمایش داده می‌شود.",
-        "منابع: قیمت‌ها از طلاسنج https://talasanj.info | https://goldprice.dev | https://nobitex.ir | https://www.coingecko.com | https://metal-sentinel.com",
-        "🔄 بررسی هر ۱۵ دقیقه (با احتمال تأخیر GitHub)",
-        CHANNEL])
+    section("ℹ️ وضعیت و منابع")
+    for (source,status,when), names in details.items():
+        name="، ".join(names)
+        readable="وضعیت نامشخص" if status=="آخرین نرخ منبع؛ وضعیت بازار نامشخص" else status
+        lines.append(escape(name)+" • "+escape(readable))
+        if when!="زمان منبع نامشخص": lines.append(ltr(when))
+        else: lines.append("زمان منبع نامشخص")
+    lines.extend(["— یعنی درصد تغییر در دسترس نیست.",
+        "فلزات: تغییر نسبت به بسته‌شدن قبلی؛ تتر: تغییر روزانه منبع.",
+        "معادل تومانی بدون اجرت، مالیات و حباب.",
+        "",
+        '<a href="https://talasanj.info">قیمت‌ها از طلاسنج</a>  |  <a href="https://goldprice.dev">Goldprice.dev</a>',
+    ])
+    if usdt["price"]: lines.append('<a href="https://nobitex.ir">Nobitex</a>')
+    if dollar["price"]: lines.append('<a href="https://www.coingecko.com">CoinGecko</a>')
+    if aq["price"]: lines.append('<a href="https://metal-sentinel.com">Metal Sentinel</a>')
+    lines.extend(["","🔄 بررسی هر ۱۵ دقیقه (ممکن است با تأخیر باشد)",CHANNEL])
     return "\n".join(lines)
 
 def publish(message):
@@ -175,7 +208,7 @@ def publish(message):
     if mode=="edit" and not mid.isdecimal():
         raise RuntimeError("Message ID missing; no new post sent")
     method="editMessageText" if mode=="edit" else "sendMessage"
-    payload={"chat_id":CHANNEL,"text":message,"link_preview_options":{"is_disabled":True}}
+    payload={"chat_id":CHANNEL,"text":message,"parse_mode":"HTML","link_preview_options":{"is_disabled":True}}
     if mode=="edit": payload["message_id"]=int(mid)
     try:
         result=request("https://api.telegram.org/bot"+token+"/"+method,{"Content-Type":"application/json"},json.dumps(payload,ensure_ascii=False).encode())
@@ -188,7 +221,7 @@ def main():
     mode=os.getenv("MODE","preview")
     if mode not in ("preview","send","edit"): raise RuntimeError("Invalid mode")
     message=build(*collect())
-    if mode=="preview": print(message)
+    if mode=="preview": print(unescape(re.sub(r"<[^>]*>","",message)))
     else:
         if not os.getenv("TALASANJ_KEY"): raise RuntimeError("Talasanj key required for publication")
         publish(message)
