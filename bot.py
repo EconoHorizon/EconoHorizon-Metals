@@ -1,0 +1,177 @@
+"""EconoHorizon Metals — preview by default; no secrets in output."""
+import os, json, math, sys
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from urllib.request import Request, urlopen
+from urllib.parse import urlencode
+
+TEHRAN = ZoneInfo("Asia/Tehran")
+CHANNEL = "@EconoHorizon_Metals"
+OZ_G = 31.1034768
+LB_PER_TON = 2204.62262185
+
+def num(x):
+    try:
+        if isinstance(x, bool): return None
+        n = float(x)
+        return n if math.isfinite(n) else None
+    except (TypeError, ValueError): return None
+
+def positive(x):
+    n = num(x)
+    return n if n is not None and n > 0 else None
+
+def change(p, prev):
+    a, b = positive(p), positive(prev)
+    return (a/b-1)*100 if a and b else None
+
+def request(url, headers=None, data=None):
+    req = Request(url, data=data, headers={"User-Agent":"EconoHorizonMetals/1.0", "Accept":"application/json", **(headers or {})})
+    with urlopen(req, timeout=18) as response:
+        return json.load(response)
+
+def safe(name, fn):
+    try: return fn()
+    except Exception as e:
+        print(f"{name}: unavailable ({type(e).__name__})", file=sys.stderr)
+        return {}
+
+def timestamp(value):
+    if not value: return "زمان منبع نامشخص"
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z","+00:00"))
+        if t.tzinfo is None: return "زمان منبع نامشخص"
+        return t.astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M")
+    except (ValueError,TypeError): return "زمان منبع نامشخص"
+
+def market(value):
+    return "باز" if value is True else "بسته" if value is False else "نامشخص"
+
+def quote(p, pct=None, time=None, status="نامشخص", source=""):
+    return {"price":positive(p), "pct":num(pct), "time":time, "status":status, "source":source}
+
+def talasanj():
+    key=os.getenv("TALASANJ_KEY","").strip()
+    if not key and os.getenv("MODE") != "preview": return {}
+    headers={"X-Client-Name":"EconoHorizon Metals", "X-Client-Url":"https://t.me/EconoHorizon_Metals"}
+    if key: headers["Authorization"]="Bearer "+key
+    return request("https://talasanj.info/api/v1/prices?unit=toman", headers)
+
+def goldprice():
+    key=os.getenv("GOLDPRICE_API_KEY","").strip()
+    headers={"Authorization":"Bearer "+key} if key else {}
+    return request("https://api.goldprice.dev/v1/prices?include=stats",headers)
+
+def nobitex():
+    # Public read-only market statistics; never sends an order.
+    return request("https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls")
+
+def coingecko():
+    key=os.getenv("COINGECKO_API_KEY","").strip()
+    if not key: return {}
+    return request("https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true",{"x-cg-demo-api-key":key})
+
+def collect():
+    local=safe("Talasanj",talasanj)
+    global_=safe("Goldprice",goldprice)
+    # Exchange and crypto data are opt-in until publication rights are confirmed.
+    nb=safe("Nobitex",nobitex) if os.getenv("NOBITEX_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
+    cg=safe("CoinGecko",coingecko) if os.getenv("COINGECKO_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
+    return local, global_, nb, cg
+
+def build(local, global_, nb, cg):
+    now=datetime.now(TEHRAN).strftime("%Y-%m-%d | %H:%M")
+    lines=["📊 EconoHorizon Metals",f"🕒 زمان بررسی (ایران): {now}","", "🇮🇷 بازار ایران | تومان"]
+    def fmt(x, decimals):
+        return f"{x:,.{decimals}f}"
+    def line(label, q, decimals=0):
+        p=q.get("price")
+        if p is None:
+            lines.append(f"▫️ {label}: در دسترس نیست")
+            return
+        c=q.get("pct")
+        arrow="⚪ تغییر نامشخص" if c is None else ("🟢" if c>0 else "🔴" if c<0 else "⚪")+f" {c:+.2f}%"
+        lines.append(f"{label}: {fmt(p,decimals)} | {arrow}")
+        lines.append(f"   {q['status']} • {timestamp(q.get('time'))}")
+    def localq(sym):
+        row=local.get("prices",{}).get(sym,{})
+        p=positive(row.get("price"))
+        if row.get("unit","toman") not in ("toman",None): p=None
+        c=num(row.get("change_pct"))
+        return quote(p,c if c is not None else change(p,row.get("prev_close")),row.get("updated_at",local.get("updated_at")),market(row.get("market_open",local.get("market_open"))),"Talasanj")
+    for sym,label in [("gram18","طلای ۱۸ عیار / گرم"),("coin_full","سکه امامی / عدد"),("coin_half","نیم‌سکه / عدد"),("coin_quarter","ربع‌سکه / عدد")]:
+        line(label,localq(sym))
+    # No domestic wholesale feed has been approved for these metals.
+    for label in ["نقره ۹۹۹ / گرم","مس / کیلو","آهن / کیلو","آلومینیوم / کیلو"]:
+        line(label,quote(None))
+    t=nb.get("stats",{}).get("usdt-rls",{})
+    rls=positive(t.get("latest"))
+    usdt=quote(rls/10 if rls else None,t.get("dayChange"),None,market(not t["isClosed"]) if isinstance(t.get("isClosed"),bool) else "نامشخص","Nobitex")
+    line("تتر / تومان",usdt)
+    lines.extend(["","🌐 بازار جهانی | دلار (قیمت نقدی؛ با تأخیر منبع)"])
+    quotes={}
+    for sym, label, unit, factor, digits in [("XAU","اونس طلا","troy_ounce",1,2),("XAG","اونس نقره","troy_ounce",1,4),("HG","مس / تن متریک","pound",LB_PER_TON,2)]:
+        row=next((x for x in global_.get("symbols",[]) if x.get("symbol")==sym and x.get("quote_currency")=="USD" and x.get("contract_type")=="spot" and x.get("unit")==unit),{})
+        p=positive(row.get("price"))
+        c=change(p,row.get("prev_close_price"))
+        if c is None: c=num(row.get("chp"))
+        status="قدیمی/مشکوک" if row.get("is_stale") is True else "تأخیری؛ وضعیت بازار نامشخص"
+        q=quote(p*factor if p else None,c,row.get("computed_at"),status,"goldprice.dev")
+        quotes[sym]=q
+        line(label,q,digits)
+    line("آلومینیوم / تن متریک",quote(None),2)
+    line("سنگ‌آهن / تن متریک",quote(None),2)
+    cr=cg.get("tether",{})
+    dt=None
+    try: dt=datetime.fromtimestamp(cr["last_updated_at"],timezone.utc).isoformat()
+    except (KeyError,ValueError,OverflowError,TypeError): pass
+    dollar=quote(cr.get("usd"),cr.get("usd_24h_change"),dt,"بازار ۲۴ ساعته","CoinGecko")
+    line("تتر / دلار",dollar,4)
+    # Explicitly derived values, never passed off as Iranian physical-market quotes.
+    lines.extend(["","🧮 معادل تومانی جهانی (برآورد خام؛ بدون مالیات، اجرت و حباب)"])
+    rate=usdt["price"]
+    usd=dollar["price"]
+    if rate and usd and not t.get("isClosed"):
+        rate=rate/usd
+        for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000)]:
+            q=quotes[sym]
+            # Do not publish a derived number from an explicitly stale source.
+            value=q["price"]*rate*factor if q["price"] and q["status"]!="قدیمی/مشکوک" else None
+            line(label,quote(value,None,q["time"],"برآورد؛ نه نرخ بازار ایران"))
+    else:
+        lines.append("▫️ تبدیل قیمت: نرخ معتبر تتر در دسترس نیست")
+    lines.extend(["","درصد فلزات: نسبت به بسته‌شدن قبلی، در صورت ارائه منبع؛ تتر: تغییر روزانه/۲۴ساعته منبع.",
+        "قیمت ناموجود یا درصد نامشخص به‌جای عدد تخمینی نمایش داده می‌شود.",
+        "منابع: قیمت‌ها از طلاسنج https://talasanj.info | https://goldprice.dev | https://nobitex.ir | https://www.coingecko.com",
+        "🔄 بررسی هر ۱۵ دقیقه (با احتمال تأخیر GitHub)",
+        CHANNEL])
+    return "\n".join(lines)
+
+def publish(message):
+    token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
+    mid=os.getenv("TELEGRAM_MESSAGE_ID","").strip()
+    mode=os.getenv("MODE","preview")
+    if os.getenv("PUBLISH_ENABLED")!="true" or not token:
+        raise RuntimeError("Publication disabled or token missing")
+    if mode=="edit" and not mid.isdecimal():
+        raise RuntimeError("Message ID missing; no new post sent")
+    method="editMessageText" if mode=="edit" else "sendMessage"
+    payload={"chat_id":CHANNEL,"text":message,"link_preview_options":{"is_disabled":True}}
+    if mode=="edit": payload["message_id"]=int(mid)
+    try:
+        result=request("https://api.telegram.org/bot"+token+"/"+method,{"Content-Type":"application/json"},json.dumps(payload,ensure_ascii=False).encode())
+    except Exception:
+        raise RuntimeError("Telegram request failed; token and URL withheld") from None
+    if not result.get("ok"): raise RuntimeError("Telegram rejected the request")
+    print("Telegram message_id:",result["result"]["message_id"])
+
+def main():
+    mode=os.getenv("MODE","preview")
+    if mode not in ("preview","send","edit"): raise RuntimeError("Invalid mode")
+    message=build(*collect())
+    if mode=="preview": print(message)
+    else:
+        if not os.getenv("TALASANJ_KEY"): raise RuntimeError("Talasanj key required for publication")
+        publish(message)
+
+if __name__=="__main__": main()
