@@ -66,6 +66,12 @@ def nobitex():
     # Public read-only market statistics; never sends an order.
     return request("https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls")
 
+def aluminum():
+    key=os.getenv("METAL_SENTINEL_KEY","").strip()
+    if not key: return {}
+    host="metal-sentinel.p.rapidapi.com"
+    return request("https://"+host+"/api/metal-quote?symbol=AL&currency=USD",{"X-RapidAPI-Key":key,"X-RapidAPI-Host":host})
+
 def coingecko():
     key=os.getenv("COINGECKO_API_KEY","").strip()
     if not key: return {}
@@ -77,9 +83,10 @@ def collect():
     # Exchange and crypto data are opt-in until publication rights are confirmed.
     nb=safe("Nobitex",nobitex) if os.getenv("NOBITEX_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
     cg=safe("CoinGecko",coingecko) if os.getenv("COINGECKO_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
-    return local, global_, nb, cg
+    al=safe("Metal Sentinel",aluminum)
+    return local, global_, nb, cg, al
 
-def build(local, global_, nb, cg):
+def build(local, global_, nb, cg, al=None):
     now=datetime.now(TEHRAN).strftime("%Y-%m-%d | %H:%M")
     lines=["📊 EconoHorizon Metals",f"🕒 زمان بررسی (ایران): {now}","", "🇮🇷 بازار ایران | تومان"]
     def fmt(x, decimals):
@@ -119,7 +126,12 @@ def build(local, global_, nb, cg):
         q=quote(p*factor if p else None,c,row.get("computed_at"),status,"goldprice.dev")
         quotes[sym]=q
         line(label,q,digits)
-    line("آلومینیوم / تن متریک",quote(None),2)
+    a=next((x for x in (al or {}).get("results",[]) if x.get("symbol")=="AL" and x.get("currency")=="USD" and x.get("unit")=="POUND"),{})
+    a_price=positive(a.get("mid"))
+    a_time=a.get("originalTime")
+    aq=quote(a_price*LB_PER_TON if a_price else None,a.get("changePercentage"),a_time,"وضعیت بازار نامشخص؛ تغییر اعلامی منبع","Metal Sentinel")
+    quotes["AL"]=aq
+    line("آلومینیوم / تن متریک",aq,2)
     line("سنگ‌آهن / تن متریک",quote(None),2)
     cr=cg.get("tether",{})
     dt=None
@@ -133,16 +145,16 @@ def build(local, global_, nb, cg):
     usd=dollar["price"]
     if rate and usd and not t.get("isClosed"):
         rate=rate/usd
-        for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000)]:
+        for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000),("AL","آلومینیوم / کیلو",1/1000)]:
             q=quotes[sym]
             # Do not publish a derived number from an explicitly stale source.
-            value=q["price"]*rate*factor if q["price"] and q["status"]!="قدیمی/مشکوک" else None
+            value=q["price"]*rate*factor if q["price"] and q["status"]!="قدیمی/مشکوک" and q["time"] else None
             line(label,quote(value,None,q["time"],"برآورد؛ نه نرخ بازار ایران"))
     else:
         lines.append("▫️ تبدیل قیمت: نرخ معتبر تتر در دسترس نیست")
-    lines.extend(["","درصد فلزات: نسبت به بسته‌شدن قبلی، در صورت ارائه منبع؛ تتر: تغییر روزانه/۲۴ساعته منبع.",
+    lines.extend(["","درصد فلزات: نسبت به بسته‌شدن قبلی (آلومینیوم: تغییر اعلامی منبع)؛ تتر: تغییر روزانه/۲۴ساعته منبع.",
         "قیمت ناموجود یا درصد نامشخص به‌جای عدد تخمینی نمایش داده می‌شود.",
-        "منابع: قیمت‌ها از طلاسنج https://talasanj.info | https://goldprice.dev | https://nobitex.ir | https://www.coingecko.com",
+        "منابع: قیمت‌ها از طلاسنج https://talasanj.info | https://goldprice.dev | https://nobitex.ir | https://www.coingecko.com | https://metal-sentinel.com",
         "🔄 بررسی هر ۱۵ دقیقه (با احتمال تأخیر GitHub)",
         CHANNEL])
     return "\n".join(lines)
