@@ -97,7 +97,8 @@ def build(local, global_, nb, cg, al=None):
             lines.append(f"▫️ {label}: در دسترس نیست")
             return
         c=q.get("pct")
-        arrow="⚪ تغییر نامشخص" if c is None else ("🟢" if c>0 else "🔴" if c<0 else "⚪")+f" {c:+.2f}%"
+        if c is not None: c=round(c,2); c=0.0 if c==0 else c
+        arrow="⚪ تغییر نامشخص" if c is None else ("🟢" if c>0 else "🔴" if c<0 else "⚪")+ (f" {c:+.2f}%" if c else " 0.00%")
         lines.append(f"{label}: {fmt(p,decimals)} | {arrow}")
         lines.append(f"   {q['status']} • {timestamp(q.get('time'))}")
     def localq(sym):
@@ -109,7 +110,7 @@ def build(local, global_, nb, cg, al=None):
     for sym,label in [("gram18","طلای ۱۸ عیار / گرم"),("coin_full","سکه امامی / عدد"),("coin_half","نیم‌سکه / عدد"),("coin_quarter","ربع‌سکه / عدد")]:
         line(label,localq(sym))
     # No domestic wholesale feed has been approved for these metals.
-    for label in ["نقره ۹۹۹ / گرم","مس / کیلو","آهن / کیلو","آلومینیوم / کیلو"]:
+    for label in ["نقره ۹۹۹ / گرم","مس / کیلو","آهن / کیلو"]:
         line(label,quote(None))
     t=nb.get("stats",{}).get("usdt-rls",{})
     rls=positive(t.get("latest"))
@@ -122,7 +123,7 @@ def build(local, global_, nb, cg, al=None):
         p=positive(row.get("price"))
         c=change(p,row.get("prev_close_price"))
         if c is None: c=num(row.get("chp"))
-        status="قدیمی/مشکوک" if row.get("is_stale") is True else "تأخیری؛ وضعیت بازار نامشخص"
+        status="قدیمی/مشکوک" if row.get("is_stale") is True else "آخرین نرخ منبع؛ وضعیت بازار نامشخص"
         q=quote(p*factor if p else None,c,row.get("computed_at"),status,"goldprice.dev")
         quotes[sym]=q
         line(label,q,digits)
@@ -131,7 +132,7 @@ def build(local, global_, nb, cg, al=None):
     a_time=a.get("originalTime")
     aq=quote(a_price*LB_PER_TON if a_price else None,a.get("changePercentage"),a_time,"وضعیت بازار نامشخص؛ تغییر اعلامی منبع","Metal Sentinel")
     quotes["AL"]=aq
-    line("آلومینیوم / تن متریک",aq,2)
+    if os.getenv("METAL_SENTINEL_KEY"): line("آلومینیوم / تن متریک",aq,2)
     line("سنگ‌آهن / تن متریک",quote(None),2)
     cr=cg.get("tether",{})
     dt=None
@@ -143,15 +144,21 @@ def build(local, global_, nb, cg, al=None):
     lines.extend(["","🧮 معادل تومانی جهانی (برآورد خام؛ بدون مالیات، اجرت و حباب)"])
     rate=usdt["price"]
     usd=dollar["price"]
-    if rate and usd and not t.get("isClosed"):
+    rate_label="نرخ تتر/دلار"
+    if rate and usd and t.get("isClosed") is False:
         rate=rate/usd
+    else:
+        rate=localq("usd")["price"]
+        rate_label="نرخ دلار تهران از طلاسنج"
+    if rate:
         for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000),("AL","آلومینیوم / کیلو",1/1000)]:
+            if sym=="AL" and not os.getenv("METAL_SENTINEL_KEY"): continue
             q=quotes[sym]
             # Do not publish a derived number from an explicitly stale source.
             value=q["price"]*rate*factor if q["price"] and q["status"]!="قدیمی/مشکوک" and q["time"] else None
-            line(label,quote(value,None,q["time"],"برآورد؛ نه نرخ بازار ایران"))
+            line(label,quote(value,None,q["time"],"برآورد با "+rate_label+"؛ نه نرخ بازار ایران"))
     else:
-        lines.append("▫️ تبدیل قیمت: نرخ معتبر تتر در دسترس نیست")
+        lines.append("▫️ تبدیل قیمت: نرخ معتبر ارز در دسترس نیست")
     lines.extend(["","درصد فلزات: نسبت به بسته‌شدن قبلی (آلومینیوم: تغییر اعلامی منبع)؛ تتر: تغییر روزانه/۲۴ساعته منبع.",
         "قیمت ناموجود یا درصد نامشخص به‌جای عدد تخمینی نمایش داده می‌شود.",
         "منابع: قیمت‌ها از طلاسنج https://talasanj.info | https://goldprice.dev | https://nobitex.ir | https://www.coingecko.com | https://metal-sentinel.com",
