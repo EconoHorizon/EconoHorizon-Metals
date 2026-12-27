@@ -3,7 +3,7 @@
 ربات قیمت فلزات برای کانال @EconoHorizon_Metals. اجرای GitHub Actions در دقیقه‌های ۷، ۲۲، ۳۷ و ۵۲ هر ساعت (UTC). زمان نمایش Asia/Tehran.
 
 ## وضعیت فعلی
-نسخهٔ آزمایشی، بدون انتشار. پیش‌نمایش را از Actions → Metals prices → Run workflow → preview انجام دهید. اجرای زمان‌بندی‌شده تا تنظیم متغیرهای انتشار، پیام ارسال یا ویرایش نمی‌کند.
+انتشار فعال است. پیش‌نمایش را از Actions → Metals prices → Run workflow → preview انجام دهید. اجرای زمان‌بندی‌شده با PUBLISH_ENABLED=true هر بار پیام تازه ارسال می‌کند.
 
 ## کلیدها (Secrets)
 در Settings → Secrets and variables → Actions → New repository secret وارد کنید. هرگز در فایل یا چت قرار ندهید.
@@ -17,10 +17,10 @@
 - NOBITEX_APPROVED: پس از بررسی حق نمایش عمومی داده، true شود.
 - COINGECKO_APPROVED: پس از بررسی مجوز کاربرد و نمایش، true شود.
 - PUBLISH_ENABLED: پیش‌فرض unset/false؛ فقط پس از تأیید مالک کانال true شود.
-- TELEGRAM_MESSAGE_ID: بعد از اولین انتشار مورد تأیید، ID پیام گزارش شود و اینجا وارد شود.
+- TELEGRAM_MESSAGE_ID: اختیاری؛ فقط برای ویرایش دستی پیام مشخص.
 
 ## انتشار
-پس از تأیید صریح مالک و تأیید صحت داده و مجوز نمایش، PUBLISH_ENABLED را true کنید و از اجرای دستی mode=send برای نخستین پیام استفاده کنید. شناسه پیام از لاگ اجرای موفق برداشته شود. TELEGRAM_MESSAGE_ID را تنظیم کنید. اجرای زمان‌بندی شده صرفاً همان پیام را ویرایش می‌کند. در صورت خطا، پیام دیگری نمی‌فرستد. برای توقف، PUBLISH_ENABLED را false کنید. هیچ توکنی به خروجی برنامه چاپ نمی‌شود.
+پس از تأیید صریح مالک و تأیید صحت داده و مجوز نمایش، PUBLISH_ENABLED را true کنید و از اجرای دستی mode=send برای نخستین پیام استفاده کنید. شناسه پیام از لاگ اجرای موفق برداشته شود. TELEGRAM_MESSAGE_ID را تنظیم کنید. اجرای زمان‌بندی شده هر بار پیام جدید می‌فرستد و تاریخچه پیام‌های قبلی را حفظ می‌کند. در صورت شکست ارسال، برنامه همان درخواست را تکرار نمی‌کند. برای توقف، PUBLISH_ENABLED را false کنید. هیچ توکنی به خروجی برنامه چاپ نمی‌شود.
 
 ## منابع و محدودیت‌ها
 - [طلاسنج](https://talasanj.info): ۱۸ عیار و سکه‌ها؛ ۳۰ درخواست آزمایشی بدون کلید در روز به ازای IP. کلید رایگان مورد نیاز اجرای مداوم.
@@ -33,4 +33,4 @@
 - GitHub Actions اجرای استاندارد در مخزن عمومی رایگان است؛ زمان‌بندی ممکن است تأخیر داشته باشد یا بعد از ۶۰ روز عدم فعالیت مخزن غیرفعال شود.
 
 ## Test status
-Offline fixture checks passed. Live GitHub Actions run and Telegram connection have not yet been verified. No message sent.
+Offline fixture checks, manual Telegram sending/editing, and a scheduled edit have succeeded. Scheduled new-post mode is configured; its first execution remains to be verified.
