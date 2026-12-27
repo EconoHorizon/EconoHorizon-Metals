@@ -1,9 +1,9 @@
 # EconoHorizon Metals
 
-ربات قیمت فلزات برای کانال @EconoHorizon_Metals. اجرای GitHub Actions در دقیقه‌های ۷، ۲۲، ۳۷ و ۵۲ هر ساعت (UTC). زمان نمایش Asia/Tehran.
+ربات قیمت فلزات برای کانال @EconoHorizon_Metals. اجرای GitHub Actions با درخواست زمان‌بندی‌شدهٔ cron-job.org هر ۱۵ دقیقه. زمان نمایش Asia/Tehran.
 
 ## وضعیت فعلی
-انتشار فعال است. پیش‌نمایش را از Actions → Metals prices → Run workflow → preview انجام دهید. اجرای زمان‌بندی‌شده با PUBLISH_ENABLED=true هر بار پیام تازه ارسال می‌کند.
+انتشار فعال است. پیش‌نمایش را از Actions → Metals prices → Run workflow → preview انجام دهید. سرویس cron-job.org با ارسال درخواست workflow_dispatch و ورودی mode=send هر بار پیام تازه ارسال می‌کند؛ PUBLISH_ENABLED=true ضروری است. زمان‌بندی داخلی حذف شد.
 
 ## کلیدها (Secrets)
 در Settings → Secrets and variables → Actions → New repository secret وارد کنید. هرگز در فایل یا چت قرار ندهید.
@@ -30,7 +30,7 @@
 - [CoinGecko](https://www.coingecko.com): تتر/دلار، تغییر ۲۴ ساعت؛ نیازمند کلید و بررسی شرایط استفاده.
 - نقره فیزیکی ۹۹۹، مس، آهن و آلومینیوم بازار ایران و سنگ‌آهن جهانی: هنوز منبع رایگان و قابل بازنشر تأیید نشده؛ در دسترس نیست. برآورد تبدیل جهانی به تومان نرخ فیزیکی بازار ایران نیست.
 - وضعیت بازار و زمان منبع فقط در صورت وجود داده معتبر نمایش داده می‌شود. در صورت قطع منبع، مقدار ناموجود نشان داده می‌شود. آرشیو آخرین قیمت معتبر هنوز پیاده‌سازی نشده.
-- GitHub Actions اجرای استاندارد در مخزن عمومی رایگان است؛ زمان‌بندی ممکن است تأخیر داشته باشد یا بعد از ۶۰ روز عدم فعالیت مخزن غیرفعال شود.
+- GitHub Actions اجرای استاندارد در مخزن عمومی رایگان است. زمان‌بندی خارجی ۱۵ دقیقه‌ای ممکن است تحت تأثیر تأخیر سرویس‌ها قرار گیرد. کلید محدود Actions را پیش از انقضا در سرویس زمان‌بندی جایگزین کنید.
 
 ## Test status
-Offline fixture checks, manual Telegram sending/editing, and a scheduled edit have succeeded. Scheduled new-post mode is configured; its first execution remains to be verified.
+Offline fixture checks, manual Telegram sending/editing, and a scheduled edit have succeeded. External workflow dispatch preview succeeded. Scheduled new-post mode awaits its first external scheduled execution.
