@@ -1,6 +1,7 @@
 """EconoHorizon Metals — preview by default; no secrets in output."""
 import os, json, math, sys, uuid, csv, io
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from html import escape, unescape
 import re
 from datetime import datetime, timezone, timedelta
@@ -122,7 +123,9 @@ def apply_history(sections, now, path):
             key=json.dumps([section["title"],label,q.get("source")],ensure_ascii=False)
             values=history.get(key,[])
             values=[v for v in values if isinstance(v,list) and len(v)==3 and isinstance(v[0],(int,float)) and now-9*86400<=v[0]<now and positive(v[1])] if isinstance(values,list) else []
-            for field,period,tolerance in [("pct_15m",900,300),("pct_week",7*86400,5400)]:
+            periods=[("pct_15m",900,300),("pct_week",7*86400,5400)]
+            if q.get("source")=="Tala.ir" and q.get("pct") is None: periods.append(("pct",86400,3600))
+            for field,period,tolerance in periods:
                 candidates=[v for v in values if abs(v[0]-(now-period))<=tolerance]
                 if candidates:
                     prev=min(candidates,key=lambda v:abs(v[0]-(now-period)))
@@ -137,6 +140,46 @@ def apply_history(sections, now, path):
     temp.write_text(json.dumps(history,ensure_ascii=False,separators=(",",":")))
     temp.replace(path)
 
+# Only crawl ordinary public price pages; /ajax/ is disallowed by Tala.ir robots.txt.
+TALA_PAGES={"gram18":"18k","coin_full":"sekke-jad","coin_half":"sekke-nim","coin_quarter":"sekke-rob","usdt":"usdt"}
+PERSIAN_DIGITS=str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789")
+
+def tala_parse_price(document, symbol):
+    # The published rate box has the literal heading آخرین قیمت and a following h3.
+    # Do not mistake unrelated snippets, a timestamp, or another coin for a price.
+    titles=re.findall(r"<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>",document,re.I|re.S)
+    if symbol=="usdt" and not any("تتر" in unescape(t) or "USDT" in t.upper() for t in titles):
+        return None
+    match=re.search(r'<h2\b[^>]*>\s*آخرین قیمت\s*</h2>\s*</div>\s*<div\b[^>]*>\s*<h3\b[^>]*>\s*([^<>]+)\s*</h3>',document,re.I|re.S)
+    if not match: return None
+    raw=unescape(match[1]).strip().translate(PERSIAN_DIGITS).replace(",","").replace("٬","").replace("٫",".")
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",raw): return None
+    return positive(raw)
+
+def tala_public_prices():
+    def fetch(item):
+        symbol,slug=item
+        try:
+            req=Request("https://www.tala.ir/price/"+slug,headers={"User-Agent":"EconoHorizonMetals/1.0"})
+            with urlopen(req,timeout=12) as res:
+                document=res.read(1000000).decode("utf-8",errors="replace")
+            return symbol,tala_parse_price(document,symbol)
+        except Exception as e:
+            print("Tala.ir",symbol,"unavailable",type(e).__name__,file=sys.stderr)
+            return symbol,None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return dict(pool.map(fetch,TALA_PAGES.items()))
+
+def prefer_tala(candidate, reference):
+    # Pages do not label the price unit. Only use a quote when a same-unit
+    # proven domestic reference corroborates it; never take abs(negative).
+    p=positive(candidate)
+    ref=positive(reference.get("price"))
+    if not p or not ref or abs(p/ref-1)>0.12:
+        return reference
+    # Page-wide update time is not a traceable timestamp for each individual asset.
+    return quote(p,None,None,"نرخ اعلامی؛ زمان منبع نامشخص","Tala.ir")
+
 def collect():
     local=safe("Talasanj",talasanj)
     global_=safe("Goldprice",goldprice)
@@ -144,9 +187,9 @@ def collect():
     nb=safe("Nobitex",nobitex) if os.getenv("NOBITEX_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
     cg=safe("CoinGecko",coingecko) if os.getenv("COINGECKO_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
     al=safe("Metal Sentinel",aluminum)
-    return local, global_, nb, cg, al, safe("EIA/FRED",oil_prices)
+    return local, global_, nb, cg, al, safe("EIA/FRED",oil_prices), safe("Tala.ir",tala_public_prices)
 
-def build(local, global_, nb, cg, al=None, oil=None, card=None):
+def build(local, global_, nb, cg, al=None, oil=None, tala=None, card=None):
     now=datetime.now(TEHRAN).strftime("%Y/%m/%d  |  %H:%M")
     LRI, PDI = "\u2066", "\u2069"
     def ltr(value):
@@ -188,7 +231,7 @@ def build(local, global_, nb, cg, al=None, oil=None, card=None):
         c=num(row.get("change_pct"))
         return quote(p,c if c is not None else change(p,row.get("prev_close")),row.get("updated_at",local.get("updated_at")),market(row.get("market_open",local.get("market_open"))),"Talasanj")
     for sym,label in [("gram18","طلای ۱۸ عیار / گرم"),("coin_full","سکه امامی / عدد"),("coin_half","نیم‌سکه / عدد"),("coin_quarter","ربع‌سکه / عدد")]:
-        line(label,localq(sym))
+        line(label,prefer_tala((tala or {}).get(sym),localq(sym)))
     line("دلار آزاد تهران / تومان",localq("usd"))
     # No domestic wholesale feed has been approved for these metals.
     for label in ["نقره ۹۹۹ / گرم","مس کاتد / کیلو","میلگرد / کیلو","تیرآهن / کیلو","شمش فولاد / کیلو"]:
@@ -196,6 +239,7 @@ def build(local, global_, nb, cg, al=None, oil=None, card=None):
     t=nb.get("stats",{}).get("usdt-rls",{})
     rls=positive(t.get("latest"))
     usdt=quote(rls/10 if rls else None,t.get("dayChange"),None,market(not t["isClosed"]) if isinstance(t.get("isClosed"),bool) else "نامشخص","Nobitex")
+    usdt=prefer_tala((tala or {}).get("usdt"),usdt)
     line("تتر / تومان",usdt)
     section("🌐 بازار جهانی", "قیمت‌ها به دلار • نرخ نقدی با تأخیر")
     quotes={}
@@ -250,7 +294,7 @@ def build(local, global_, nb, cg, al=None, oil=None, card=None):
     for (source,status,when), names in details.items():
         name="، ".join(names)
         readable="وضعیت نامشخص" if status=="آخرین نرخ منبع؛ وضعیت بازار نامشخص" else status
-        lines.append(escape(name)+" • "+escape(readable))
+        lines.append(escape(name)+" • "+escape(source)+" • "+escape(readable))
         if when!="زمان منبع نامشخص": lines.append(ltr(when))
         else: lines.append("زمان منبع نامشخص")
     lines.extend(["— یعنی درصد تغییر در دسترس نیست.",
@@ -259,7 +303,8 @@ def build(local, global_, nb, cg, al=None, oil=None, card=None):
         "",
         '<a href="https://talasanj.info">قیمت‌ها از طلاسنج</a>  |  <a href="https://goldprice.dev">Goldprice.dev</a>',
     ])
-    if usdt["price"]: lines.append('<a href="https://nobitex.ir">Nobitex</a>')
+    if any(source=="Tala.ir" for source,_,_ in details): lines.append('<a href="https://www.tala.ir/">Tala.ir</a>')
+    if usdt["price"] and usdt.get("source")=="Nobitex": lines.append('<a href="https://nobitex.ir">Nobitex</a>')
     if dollar["price"]: lines.append('<a href="https://www.coingecko.com/en/api">Data provided by CoinGecko</a>')
     if any(q.get("price") for q in (oil or {}).values()): lines.append('<a href="https://www.eia.gov/petroleum/prices/">EIA</a> / <a href="https://fred.stlouisfed.org/">FRED</a>')
     if aq["price"]: lines.append('<a href="https://metal-sentinel.com">Metal Sentinel</a>')
