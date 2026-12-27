@@ -1,8 +1,9 @@
 """EconoHorizon Metals — preview by default; no secrets in output."""
-import os, json, math, sys, uuid
+import os, json, math, sys, uuid, csv, io
+from pathlib import Path
 from html import escape, unescape
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
@@ -42,7 +43,7 @@ def timestamp(value):
     if not value: return "زمان منبع نامشخص"
     try:
         t = datetime.fromisoformat(str(value).replace("Z","+00:00"))
-        if t.tzinfo is None: return "زمان منبع نامشخص"
+        if t.tzinfo is None: return t.date().isoformat() if len(str(value))==10 else "زمان منبع نامشخص"
         return t.astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M")
     except (ValueError,TypeError): return "زمان منبع نامشخص"
 
@@ -79,6 +80,63 @@ def coingecko():
     if not key: return {}
     return request("https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true",{"x-cg-demo-api-key":key})
 
+def oil_prices():
+    # EIA public daily spot assessments via FRED, not a live futures feed.
+    start=(datetime.now(timezone.utc)-timedelta(days=30)).date().isoformat()
+    url="https://fred.stlouisfed.org/graph/fredgraph.csv?"+urlencode({"id":"DCOILBRENTEU,DCOILWTICO","cosd":start})
+    req=Request(url,headers={"User-Agent":"EconoHorizonMetals/1.0"})
+    with urlopen(req,timeout=18) as response:
+        return parse_oil(response.read().decode("utf-8-sig"))
+
+def parse_oil(raw):
+    rows=list(csv.DictReader(io.StringIO(raw)))
+    out={}
+    for symbol in ("DCOILBRENTEU","DCOILWTICO"):
+        points=[]
+        for row in rows:
+            p=positive(row.get(symbol))
+            try: day=datetime.fromisoformat(row.get("observation_date") or row.get("DATE") or "").date()
+            except ValueError: continue
+            if p is not None: points.append((day,p))
+        points.sort()
+        if not points: continue
+        day,p=points[-1]
+        q=quote(p,change(p,points[-2][1]) if len(points)>1 else None,day.isoformat(),"نرخ روزانه","EIA/FRED")
+        q["date_only"]=True
+        target=day-timedelta(days=7)
+        candidates=[(d,v) for d,v in points[:-1] if abs((d-target).days)<=2]
+        if candidates: q["pct_week"]=change(p,min(candidates,key=lambda x:abs((x[0]-target).days))[1])
+        out[symbol]=q
+    return out
+
+def apply_history(sections, now, path):
+    # Store only observed prices, never credentials. Keep a little over one week.
+    now=now.timestamp()
+    path=Path(path)
+    try: history=json.loads(path.read_text())
+    except (OSError,ValueError): history={}
+    if not isinstance(history,dict): history={}
+    for section in sections:
+        for label,q,_,derived in section["rows"]:
+            if derived or q.get("date_only") or not q.get("price") or "قدیمی" in q.get("status",""): continue
+            key=json.dumps([section["title"],label,q.get("source")],ensure_ascii=False)
+            values=history.get(key,[])
+            values=[v for v in values if isinstance(v,list) and len(v)==3 and isinstance(v[0],(int,float)) and now-9*86400<=v[0]<now and positive(v[1])] if isinstance(values,list) else []
+            for field,period,tolerance in [("pct_15m",900,300),("pct_week",7*86400,5400)]:
+                candidates=[v for v in values if abs(v[0]-(now-period))<=tolerance]
+                if candidates:
+                    prev=min(candidates,key=lambda v:abs(v[0]-(now-period)))
+                    if field!="pct_15m" or (q.get("time") and prev[2] and q["time"]!=prev[2]) or (not q.get("time") and q["price"]!=prev[1]):
+                        q[field]=change(q["price"],prev[1])
+            values.append([now,q["price"],q.get("time")])
+            history[key]=values[-1100:]
+    # Prune keys that disappeared as well.
+    history={k:[v for v in vs if isinstance(v,list) and len(v)==3 and isinstance(v[0],(int,float)) and now-9*86400<=v[0]<=now] for k,vs in history.items() if isinstance(vs,list)}
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_suffix(".tmp")
+    temp.write_text(json.dumps(history,ensure_ascii=False,separators=(",",":")))
+    temp.replace(path)
+
 def collect():
     local=safe("Talasanj",talasanj)
     global_=safe("Goldprice",goldprice)
@@ -86,9 +144,9 @@ def collect():
     nb=safe("Nobitex",nobitex) if os.getenv("NOBITEX_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
     cg=safe("CoinGecko",coingecko) if os.getenv("COINGECKO_APPROVED")=="true" or os.getenv("MODE")=="preview" else {}
     al=safe("Metal Sentinel",aluminum)
-    return local, global_, nb, cg, al
+    return local, global_, nb, cg, al, safe("EIA/FRED",oil_prices)
 
-def build(local, global_, nb, cg, al=None, card=None):
+def build(local, global_, nb, cg, al=None, oil=None, card=None):
     now=datetime.now(TEHRAN).strftime("%Y/%m/%d  |  %H:%M")
     LRI, PDI = "\u2066", "\u2069"
     def ltr(value):
@@ -131,8 +189,9 @@ def build(local, global_, nb, cg, al=None, card=None):
         return quote(p,c if c is not None else change(p,row.get("prev_close")),row.get("updated_at",local.get("updated_at")),market(row.get("market_open",local.get("market_open"))),"Talasanj")
     for sym,label in [("gram18","طلای ۱۸ عیار / گرم"),("coin_full","سکه امامی / عدد"),("coin_half","نیم‌سکه / عدد"),("coin_quarter","ربع‌سکه / عدد")]:
         line(label,localq(sym))
+    line("دلار آزاد تهران / تومان",localq("usd"))
     # No domestic wholesale feed has been approved for these metals.
-    for label in ["نقره ۹۹۹ / گرم","مس / کیلو","آهن / کیلو"]:
+    for label in ["نقره ۹۹۹ / گرم","مس کاتد / کیلو","میلگرد / کیلو","تیرآهن / کیلو","شمش فولاد / کیلو"]:
         line(label,quote(None))
     t=nb.get("stats",{}).get("usdt-rls",{})
     rls=positive(t.get("latest"))
@@ -161,6 +220,11 @@ def build(local, global_, nb, cg, al=None, card=None):
     except (KeyError,ValueError,OverflowError,TypeError): pass
     dollar=quote(cr.get("usd"),cr.get("usd_24h_change"),dt,"بازار ۲۴ ساعته","CoinGecko")
     line("تتر / دلار",dollar,4)
+    for label in ["سنگ‌آهن / تن متریک","فولاد / تن متریک"]:
+        line(label,quote(None),2)
+    section("🛢️ انرژی جهانی","دلار بر بشکه؛ آخرین نرخ روزانه EIA")
+    for sym,label in [("DCOILBRENTEU","نفت برنت / بشکه"),("DCOILWTICO","نفت وست تگزاس / بشکه")]:
+        line(label,(oil or {}).get(sym,quote(None)),2)
     # Explicitly derived values, never passed off as Iranian physical-market quotes.
     section("🧮 معادل تومانی جهانی", "برآورد خام؛ نه قیمت بازار ایران")
     rate=usdt["price"]
@@ -173,6 +237,7 @@ def build(local, global_, nb, cg, al=None, card=None):
         rate_label="نرخ دلار تهران از طلاسنج"
     if rate:
         lines.append("مبنای تبدیل: "+escape(rate_label))
+        if card is not None: card[-1]["basis"]=rate_label
         for sym,label,factor in [("XAU","طلای ۱۸ عیار / گرم",0.75/OZ_G),("XAG","نقره ۹۹۹ / گرم",0.999/OZ_G),("HG","مس / کیلو",1/1000),("AL","آلومینیوم / کیلو",1/1000)]:
             if sym=="AL" and not os.getenv("METAL_SENTINEL_KEY"): continue
             q=quotes[sym]
@@ -195,7 +260,8 @@ def build(local, global_, nb, cg, al=None, card=None):
         '<a href="https://talasanj.info">قیمت‌ها از طلاسنج</a>  |  <a href="https://goldprice.dev">Goldprice.dev</a>',
     ])
     if usdt["price"]: lines.append('<a href="https://nobitex.ir">Nobitex</a>')
-    if dollar["price"]: lines.append('<a href="https://www.coingecko.com">CoinGecko</a>')
+    if dollar["price"]: lines.append('<a href="https://www.coingecko.com/en/api">Data provided by CoinGecko</a>')
+    if any(q.get("price") for q in (oil or {}).values()): lines.append('<a href="https://www.eia.gov/petroleum/prices/">EIA</a> / <a href="https://fred.stlouisfed.org/">FRED</a>')
     if aq["price"]: lines.append('<a href="https://metal-sentinel.com">Metal Sentinel</a>')
     lines.extend(["","🔄 بررسی هر ۱۵ دقیقه (ممکن است با تأخیر باشد)",CHANNEL])
     return "\n".join(lines)
@@ -231,14 +297,17 @@ def publish(message, photo=None, caption=None):
     print("Telegram message_id:",result["result"]["message_id"])
 
 def photo_caption(message):
-    # Keep only the channel handle below the image.
-    return CHANNEL
+    # Required compact attribution, without the previous explanatory caption.
+    links=re.findall(r'<a href="[^"]+">[^<]+</a>',message)
+    return " | ".join(links)+"\n"+CHANNEL
 
 def main():
     mode=os.getenv("MODE","preview")
     if mode not in ("preview","send","edit"): raise RuntimeError("Invalid mode")
     card=[]
     message=build(*collect(),card=card)
+    history_path=os.getenv("PRICE_HISTORY_PATH")
+    if history_path: apply_history(card,datetime.now(timezone.utc),history_path)
     photo=None
     if mode in ("preview","send"):
         try:
