@@ -19,13 +19,20 @@ concurrency:
 jobs:
   prices:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Prepare image rendering (text fallback on failure)
+        continue-on-error: true
+        run: |
+          python3 -c "from PIL import features; assert features.check('raqm')" || python3 -m pip install --disable-pip-version-check Pillow
+          if [ ! -f /usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf ]; then
+            sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-dejavu-core || true
+          fi
       - name: Validate Python syntax
-        run: python3 -m py_compile bot.py
+        run: python3 -m py_compile bot.py card.py
       - name: Collect and display or publish prices
         env:
           MODE: ${{ inputs.mode }}
@@ -39,3 +46,4 @@ jobs:
           COINGECKO_APPROVED: ${{ vars.COINGECKO_APPROVED }}
           NOBITEX_APPROVED: ${{ vars.NOBITEX_APPROVED }}
         run: python3 bot.py
+

@@ -1,5 +1,5 @@
 """EconoHorizon Metals — preview by default; no secrets in output."""
-import os, json, math, sys
+import os, json, math, sys, uuid
 from html import escape, unescape
 import re
 from datetime import datetime, timezone
@@ -88,7 +88,7 @@ def collect():
     al=safe("Metal Sentinel",aluminum)
     return local, global_, nb, cg, al
 
-def build(local, global_, nb, cg, al=None):
+def build(local, global_, nb, cg, al=None, card=None):
     now=datetime.now(TEHRAN).strftime("%Y/%m/%d  |  %H:%M")
     LRI, PDI = "\u2066", "\u2069"
     def ltr(value):
@@ -102,12 +102,14 @@ def build(local, global_, nb, cg, al=None):
         if missing:
             lines.append("▫️ ناموجود: "+escape("، ".join(missing)))
             missing.clear()
+        if card is not None: card.append({"title":title,"note":note,"rows":[]})
         lines.extend(["",bold(title)])
         if note: lines.append(escape(note))
     def fmt(x, decimals):
         return f"{x:,.{decimals}f}"
     def line(label, q, decimals=0, derived=False):
         p=q.get("price")
+        if card is not None: card[-1]["rows"].append((label,q,decimals,derived))
         if p is None:
             missing.append(label)
             return
@@ -153,7 +155,6 @@ def build(local, global_, nb, cg, al=None):
     aq=quote(a_price*LB_PER_TON if a_price else None,a.get("changePercentage"),a_time,"وضعیت بازار نامشخص؛ تغییر اعلامی منبع","Metal Sentinel")
     quotes["AL"]=aq
     if os.getenv("METAL_SENTINEL_KEY"): line("آلومینیوم / تن متریک",aq,2)
-    line("سنگ‌آهن / تن متریک",quote(None),2)
     cr=cg.get("tether",{})
     dt=None
     try: dt=datetime.fromtimestamp(cr["last_updated_at"],timezone.utc).isoformat()
@@ -199,7 +200,7 @@ def build(local, global_, nb, cg, al=None):
     lines.extend(["","🔄 بررسی هر ۱۵ دقیقه (ممکن است با تأخیر باشد)",CHANNEL])
     return "\n".join(lines)
 
-def publish(message):
+def publish(message, photo=None, caption=None):
     token=os.getenv("TELEGRAM_BOT_TOKEN","").strip()
     mid=os.getenv("TELEGRAM_MESSAGE_ID","").strip()
     mode=os.getenv("MODE","preview")
@@ -210,20 +211,54 @@ def publish(message):
     method="editMessageText" if mode=="edit" else "sendMessage"
     payload={"chat_id":CHANNEL,"text":message,"parse_mode":"HTML","link_preview_options":{"is_disabled":True}}
     if mode=="edit": payload["message_id"]=int(mid)
+    headers={"Content-Type":"application/json"}
+    data=json.dumps(payload,ensure_ascii=False).encode()
+    if mode=="send" and photo is not None:
+        method="sendPhoto"
+        boundary="----EconoHorizon"+uuid.uuid4().hex
+        chunks=[]
+        for key,value in {"chat_id":CHANNEL,"caption":caption,"parse_mode":"HTML"}.items():
+            chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
+        chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="metals.png"\r\nContent-Type: image/png\r\n\r\n'.encode()+photo+b"\r\n")
+        chunks.append(f'--{boundary}--\r\n'.encode())
+        data=b"".join(chunks)
+        headers={"Content-Type":"multipart/form-data; boundary="+boundary}
     try:
-        result=request("https://api.telegram.org/bot"+token+"/"+method,{"Content-Type":"application/json"},json.dumps(payload,ensure_ascii=False).encode())
+        result=request("https://api.telegram.org/bot"+token+"/"+method,headers,data)
     except Exception:
         raise RuntimeError("Telegram request failed; token and URL withheld") from None
     if not result.get("ok"): raise RuntimeError("Telegram rejected the request")
     print("Telegram message_id:",result["result"]["message_id"])
 
+def photo_caption(message):
+    # Keep clickable attribution and compact source times outside the image.
+    links=re.findall(r'<a href="[^"]+">[^<]+</a>',message)
+    basis=next((x for x in message.splitlines() if x.startswith("مبنای تبدیل: ")), "")
+    return ("<b>EconoHorizon Metals</b>\n"
+        "نرخ‌ها ممکن است با تأخیر باشند. زمان و وضعیت منبع روی تصویر درج شده است. "
+        "تغییر فلزات نسبت به بسته‌شدن قبلی و تتر طبق تغییر روزانه منبع است. "
+        "معادل تومانی صرفاً برآورد خام، بدون اجرت، مالیات و حباب است.\n"
+        +(basis+"\n" if basis else "")+" | ".join(links)+"\n"+CHANNEL)
+
 def main():
     mode=os.getenv("MODE","preview")
     if mode not in ("preview","send","edit"): raise RuntimeError("Invalid mode")
-    message=build(*collect())
+    card=[]
+    message=build(*collect(),card=card)
+    photo=None
+    if mode in ("preview","send"):
+        try:
+            from card import render
+            photo=render(card,datetime.now(TEHRAN),preview=(mode=="preview"))
+            if mode=="preview":
+                with open("metals-preview.png","wb") as f: f.write(photo)
+        except Exception as e:
+            print("Image unavailable, text fallback:",type(e).__name__,file=sys.stderr)
+            if mode=="preview": raise
     if mode=="preview": print(unescape(re.sub(r"<[^>]*>","",message)))
     else:
         if not os.getenv("TALASANJ_KEY"): raise RuntimeError("Talasanj key required for publication")
-        publish(message)
+        publish(message,photo,photo_caption(message))
 
 if __name__=="__main__": main()
+
