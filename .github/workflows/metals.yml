@@ -33,9 +33,18 @@ jobs:
           fi
       - name: Validate Python syntax
         run: python3 -m py_compile bot.py card.py
+      - name: Restore recent quote history
+        if: inputs.mode == 'send'
+        uses: actions/cache/restore@v4
+        with:
+          path: .price-history
+          key: metals-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            metals-history-v1-
       - name: Collect and display or publish prices
         env:
           MODE: ${{ inputs.mode }}
+          PRICE_HISTORY_PATH: ${{ inputs.mode == 'send' && '.price-history/history.json' || '' }}
           PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED }}
           TELEGRAM_MESSAGE_ID: ${{ vars.TELEGRAM_MESSAGE_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -47,3 +56,9 @@ jobs:
           NOBITEX_APPROVED: ${{ vars.NOBITEX_APPROVED }}
         run: python3 bot.py
 
+      - name: Save recent quote history
+        if: always() && inputs.mode == 'send' && hashFiles('.price-history/history.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .price-history
+          key: metals-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
