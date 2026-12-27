@@ -99,6 +99,7 @@ def render(sections,now,preview=False):
             p=q.get('price')
             status=q.get('status','نامشخص')
             short='قدیمی' if 'قدیمی' in status else 'بازار بسته' if status=='بسته' else 'بازار باز' if status=='باز' else '۲۴ ساعته' if '۲۴' in status else 'برآورد' if is_derived else 'نرخ روزانه' if q.get('date_only') else 'وضعیت نامشخص'
+            if q.get('source')=='Tala.ir': short='سایت طلا'
             icon(966,yy+38,label)
             t(928,yy+17,name,26,'#F1F4F9',True)
             t(928,yy+40,(u+'، ' if u else '')+(short if p is not None else 'ناموجود'),17,'#FFB28F' if short=='قدیمی' else '#9BABBF')
@@ -128,7 +129,7 @@ def render(sections,now,preview=False):
         y=bottom+20
     t(1016,y+15,'خط تیره یعنی داده یا درصد تغییر ناموجود است',20,'#A7B4C7')
     t(1016,y+49,'زمان منبع: ماه و روز میلادی، ساعت ایران',19,'#A7B4C7')
-    t(1016,y+80,'روزانه: تغییر منبع، هفتگی: حدود ۷ روز، نفت: نرخ روزانه',18,'#A7B4C7')
+    t(1016,y+80,'روزانه: تغییر منبع یا ۲۴ ساعت، هفتگی: حدود ۷ روز',18,'#A7B4C7')
     t(1016,y+116,'پیش‌نمایش، انتشار نشده' if preview else 'بررسی هر ۱۵ دقیقه',20,'#D6B66C',True)
     t(65,y+116,'@EconoHorizon_Metals',19,'#9BAEC1',False,False,'lm')
     out=BytesIO()
