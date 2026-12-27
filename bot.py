@@ -235,7 +235,7 @@ def photo_caption(message):
     links=re.findall(r'<a href="[^"]+">[^<]+</a>',message)
     basis=next((x for x in message.splitlines() if x.startswith("مبنای تبدیل: ")), "")
     return ("<b>EconoHorizon Metals</b>\n"
-        "نرخ‌ها ممکن است با تأخیر باشند. زمان و وضعیت منبع روی تصویر درج شده است. "
+        "زمان و وضعیت منبع روی تصویر درج شده است. "
         "تغییر فلزات نسبت به بسته‌شدن قبلی و تتر طبق تغییر روزانه منبع است. "
         "معادل تومانی صرفاً برآورد خام، بدون اجرت، مالیات و حباب است.\n"
         +(basis+"\n" if basis else "")+" | ".join(links)+"\n"+CHANNEL)
