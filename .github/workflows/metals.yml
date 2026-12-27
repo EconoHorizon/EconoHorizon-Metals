@@ -11,8 +11,6 @@ on:
           - preview
           - send
           - edit
-  schedule:
-    - cron: '7,22,37,52 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -20,7 +18,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prices:
-    if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -31,7 +28,7 @@ jobs:
         run: python3 -m py_compile bot.py
       - name: Collect and display or publish prices
         env:
-          MODE: ${{ github.event_name == 'schedule' && 'send' || inputs.mode }}
+          MODE: ${{ inputs.mode }}
           PUBLISH_ENABLED: ${{ vars.PUBLISH_ENABLED }}
           TELEGRAM_MESSAGE_ID: ${{ vars.TELEGRAM_MESSAGE_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
