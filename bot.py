@@ -231,14 +231,8 @@ def publish(message, photo=None, caption=None):
     print("Telegram message_id:",result["result"]["message_id"])
 
 def photo_caption(message):
-    # Keep clickable attribution and compact source times outside the image.
-    links=re.findall(r'<a href="[^"]+">[^<]+</a>',message)
-    basis=next((x for x in message.splitlines() if x.startswith("مبنای تبدیل: ")), "")
-    return ("<b>EconoHorizon Metals</b>\n"
-        "زمان و وضعیت منبع روی تصویر درج شده است. "
-        "تغییر فلزات نسبت به بسته‌شدن قبلی و تتر طبق تغییر روزانه منبع است. "
-        "معادل تومانی صرفاً برآورد خام، بدون اجرت، مالیات و حباب است.\n"
-        +(basis+"\n" if basis else "")+" | ".join(links)+"\n"+CHANNEL)
+    # Keep only the channel handle below the image.
+    return CHANNEL
 
 def main():
     mode=os.getenv("MODE","preview")
